@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <title>Monitor Izin Keluar</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.0"></script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; padding: 16px; }
+    .container { max-width: 900px; margin: 0 auto; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+    h1 { font-size: 1.15rem; margin: 0; }
+    .stats { display: flex; gap: 8px; }
+    .stat { background: #1e293b; padding: 8px 14px; border-radius: 8px; font-size: .82rem; }
+    .stat strong { color: #fbbf24; font-size: 1rem; margin-left: 4px; }
+    .stat.late strong { color: #ef4444; }
+
+    .section { margin-bottom: 24px; }
+    .section-title { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: #64748b; margin-bottom: 10px; font-weight: 700; }
+
+    .live-list { display: grid; gap: 8px; }
+    .live-item {
+      background: #1e293b; border-radius: 10px; padding: 12px 16px;
+      display: flex; justify-content: space-between; align-items: center;
+      border-left: 4px solid #f59e0b;
+    }
+    .live-item.warn { border-left-color: #ef4444; background: #2a1a1a; }
+    .live-name { font-weight: 700; font-size: .95rem; }
+    .live-id { color: #64748b; font-weight: 400; font-size: .75rem; margin-left: 4px; }
+    .live-dest { font-size: .8rem; color: #94a3b8; margin-top: 2px; }
+    .live-right { text-align: right; }
+    .live-dur { font-weight: 700; font-size: .95rem; color: #fbbf24; }
+    .live-item.warn .live-dur { color: #ef4444; }
+    .live-time { font-size: .7rem; color: #64748b; margin-top: 2px; }
+
+    .empty { text-align: center; padding: 36px 16px; color: #64748b; background: #1e293b; border-radius: 10px; }
+
+    .search-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    input {
+      flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #334155;
+      background: #1e293b; color: #fff; font-size: .9rem; outline: none;
+    }
+    input:focus { border-color: #3b82f6; }
+    input::placeholder { color: #64748b; }
+
+    .btn {
+      padding: 10px 16px; border-radius: 8px; border: none; font-weight: 600;
+      cursor: pointer; font-size: .85rem;
+    }
+    .btn-ghost { background: #1e293b; color: #94a3b8; }
+    .btn-export { background: #0f766e; color: #fff; }
+    .btn-danger { background: #7f1d1d; color: #fecaca; }
+    .export-row { display: flex; gap: 8px; }
+
+    .found-card { background: #1e293b; border-radius: 10px; padding: 14px; }
+    .found-name { font-weight: 700; }
+    .found-status { font-size: .85rem; margin-top: 4px; }
+    .s-in { color: #86efac; }
+    .s-out { color: #fbbf24; }
+
+    @media (max-width: 600px) {
+      .live-item { flex-direction: column; align-items: flex-start; gap: 6px; }
+      .live-right { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🛡️ Monitor Izin Keluar</h1>
+      <div class="stats">
+        <div class="stat">Di luar<strong id="statOut">0</strong></div>
+        <div class="stat late">Terlambat<strong id="statLate">0</strong></div>
+      </div>
+    </header>
+
+    <div class="section">
+      <div class="section-title">Siswa Sedang di Luar</div>
+      <div id="liveList" class="live-list"><div class="empty">Memuat...</div></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Cek Status Siswa</div>
+      <div class="search-row">
+        <input type="text" id="searchInput" placeholder="Ketik nama atau ID..." onkeypress="if(event.key==='Enter')cariSiswa()">
+        <button class="btn btn-ghost" onclick="cariSiswa()">Cari</button>
+      </div>
+      <div id="searchResult"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Log Aktivitas (<span id="logCount">0</span>)</div>
+      <div class="export-row">
+        <button class="btn btn-export" onclick="eksporLog()">📤 Ekspor CSV</button>
+        <button class="btn btn-danger" onclick="hapusLog()">🗑️ Hapus Log</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://yjdumalkhkjujcflecmc.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlqZHVtYWxraGtqdWpjZmxlY21jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUxNDE0NzMsImV4cCI6MjExMDcxNzQ3M30.Zr8V71wh2-juFeDh6D549qlTooTcb3rO118rCYriww0';
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const BATAS_MENIT = 30;
+    let dbSiswa = [], logAktivitas = [];
+
+    function hitungDurasi(iso) {
+      if (!iso) return 0;
+      return Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function loadStudents() {
+      const { data } = await sb.from('students').select('*').order('nama');
+      dbSiswa = data || [];
+      renderLiveList();
+    }
+    async function loadLogs() {
+      const { data } = await sb.from('activity_logs').select('*').order('created_at', { ascending: true });
+      logAktivitas = data || [];
+      document.getElementById('logCount').textContent = logAktivitas.length;
+    }
+
+    function renderLiveList() {
+      const outside = dbSiswa.filter(s => s.status === 'di_luar');
+      const late = outside.filter(s => hitungDurasi(s.waktu_keluar_iso) >= BATAS_MENIT);
+      document.getElementById('statOut').textContent = outside.length;
+      document.getElementById('statLate').textContent = late.length;
+
+      const c = document.getElementById('liveList');
+      if (outside.length === 0) {
+        c.innerHTML = '<div class="empty">✅ Semua siswa di dalam</div>';
+        return;
+      }
+      c.innerHTML = outside.map(s => {
+        const dur = hitungDurasi(s.waktu_keluar_iso);
+        const warn = dur >= BATAS_MENIT;
+        return `
+          <div class="live-item${warn ? ' warn' : ''}">
+            <div>
+              <div class="live-name">${esc(s.nama)}<span class="live-id">${esc(s.id)}</span></div>
+              <div class="live-dest">➔ ${esc(s.tujuan)}</div>
+            </div>
+            <div class="live-right">
+              <div class="live-dur">${dur} mnt${warn ? ' ⚠️' : ''}</div>
+              <div class="live-time">Keluar ${esc(s.waktu)}</div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function cariSiswa() {
+      const val = document.getElementById('searchInput').value.trim();
+      const res = document.getElementById('searchResult');
+      if (!val) { res.innerHTML = ''; return; }
+      const f = dbSiswa.find(s =>
+        s.id.toLowerCase() === val.toLowerCase() ||
+        s.nama.toLowerCase().includes(val.toLowerCase()));
+      if (!f) { res.innerHTML = '<div class="empty">Tidak ditemukan</div>'; return; }
+      const inside = f.status === 'di_dalam';
+      res.innerHTML = `
+        <div class="found-card">
+          <div class="found-name">${esc(f.nama)}<span class="live-id">${esc(f.id)}</span></div>
+          <div class="found-status ${inside ? 's-in' : 's-out'}">
+            ${inside ? '✅ Sedang di dalam'
+                     : `🚪 Di luar: ${esc(f.tujuan)} • ${hitungDurasi(f.waktu_keluar_iso)} mnt`}
+          </div>
+        </div>`;
+    }
+
+    function eksporLog() {
+      if (!logAktivitas.length) { alert('Belum ada log.'); return; }
+      let csv = 'Waktu,ID,Nama,Aksi,Tujuan,Durasi (menit)\n';
+      logAktivitas.forEach(l => {
+        const w = new Date(l.created_at).toLocaleString('id-ID');
+        const nama = (l.nama || '').replace(/"/g, '""');
+        const tujuan = (l.tujuan || '').replace(/"/g, '""');
+        csv += `"${w}",${l.student_id},"${nama}",${l.aksi},"${tujuan}",${l.durasi_menit ?? ''}\n`;
+      });
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `log_izin_keluar_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+    }
+
+    async function hapusLog() {
+      if (!logAktivitas.length) return;
+      if (!confirm(`Hapus ${logAktivitas.length} catatan log?`)) return;
+      await sb.from('activity_logs').delete().neq('id', 0);
+      loadLogs();
+    }
+
+    function subscribeRealtime() {
+      sb.channel('satpam-rt')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, loadStudents)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'activity_logs' }, loadLogs)
+        .subscribe();
+    }
+
+    (async () => {
+      await loadStudents();
+      await loadLogs();
+      subscribeRealtime();
+      setInterval(renderLiveList, 30000); // update durasi tiap 30 dtk
+    })();
+  </script>
+</body>
+</html>
